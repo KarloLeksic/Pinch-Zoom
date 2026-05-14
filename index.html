@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Pinch Zoom</title>
+    <style>
+        .zoom-container {
+            overflow: visible;
+        }
+
+        .zoom-backdrop {
+            position: fixed;
+            inset: 0;
+            opacity: 0;
+            pointer-events: none;
+            z-index: 9998;
+        }
+    </style>
+</head>
+<body>
+<div class="zoom-container">
+    <img id="zoom-image" src="https://picsum.photos/350/350" alt="">
+</div>
+
+<script>
+    const pinchZoom = (imageElement, options = {}) => {
+        const {
+            maxScale = 4,
+            panMultiplier = 2,
+            animationDuration = 300,
+            backdropMaxOpacity = 0.7,
+            backdropColor = '#000',
+        } = options;
+
+        let imageElementScale = 1;
+        let start = {};
+
+        imageElement.style.position = 'relative';
+
+        const backdrop = document.createElement('div');
+        backdrop.classList.add('zoom-backdrop');
+        backdrop.style.background = backdropColor;
+        document.body.appendChild(backdrop);
+
+        const distance = (event) => {
+            return Math.hypot(
+                event.touches[0].pageX - event.touches[1].pageX,
+                event.touches[0].pageY - event.touches[1].pageY
+            );
+        };
+
+        imageElement.addEventListener('touchstart', (event) => {
+            if (event.touches.length === 2) {
+                event.preventDefault();
+
+                imageElement.style.transition = '';
+                backdrop.style.transition = '';
+
+                const imageRect = imageElement.getBoundingClientRect();
+                const midX = (event.touches[0].pageX + event.touches[1].pageX) / 2;
+                const midY = (event.touches[0].pageY + event.touches[1].pageY) / 2;
+                const originX = midX - (imageRect.left + window.scrollX);
+                const originY = midY - (imageRect.top + window.scrollY);
+                imageElement.style.transformOrigin = `${originX}px ${originY}px`;
+
+                start.x = midX;
+                start.y = midY;
+                start.distance = distance(event);
+            }
+        });
+
+        imageElement.addEventListener('touchmove', (event) => {
+            if (event.touches.length === 2) {
+                event.preventDefault();
+
+                let scale;
+                if (event.scale) {
+                    scale = event.scale;
+                } else {
+                    const deltaDistance = distance(event);
+                    scale = deltaDistance / start.distance;
+                }
+
+                imageElementScale = Math.min(Math.max(1, scale), maxScale);
+
+                // Map scale 1–maxScale to opacity 0–backdropMaxOpacity
+                backdrop.style.opacity = ((imageElementScale - 1) / (maxScale - 1)) * backdropMaxOpacity;
+
+                const deltaX = (((event.touches[0].pageX + event.touches[1].pageX) / 2) - start.x) * panMultiplier;
+                const deltaY = (((event.touches[0].pageY + event.touches[1].pageY) / 2) - start.y) * panMultiplier;
+
+                const transform = `translate3d(${deltaX}px, ${deltaY}px, 0) scale(${imageElementScale})`;
+                imageElement.style.transform = transform;
+                imageElement.style.WebkitTransform = transform;
+                imageElement.style.zIndex = "9999";
+            }
+        });
+
+        imageElement.addEventListener('touchend', () => {
+            imageElement.style.transition = `transform ${animationDuration}ms`;
+            imageElement.style.transform = "";
+            imageElement.style.WebkitTransform = "";
+            backdrop.style.transition = `opacity ${animationDuration}ms`;
+            backdrop.style.opacity = 0;
+
+            imageElement.addEventListener('transitionend', () => {
+                imageElement.style.zIndex = "";
+                imageElement.style.transformOrigin = "";
+            }, { once: true });
+        });
+    };
+
+    pinchZoom(document.getElementById('zoom-image'));
+</script>
+
+<!--
+    Pinch & Zoom — Implementation Notes
+    =====================================
+
+    A vanilla JavaScript pinch-to-zoom implementation for mobile, inspired by Instagram's behaviour.
+    No external libraries. Attaches to any image element via pinchZoom(element, options).
+
+    HOW IT WORKS
+    ------------
+    Three touch events drive everything: touchstart, touchmove, touchend.
+
+    touchstart (2 fingers):
+        - Clears any active transition so a new gesture starts clean.
+        - Calculates the midpoint between the two fingers and sets transform-origin
+          to that exact point on the image, so the zoom anchors where the user is pinching
+          rather than the center of the image.
+        - Records the initial finger distance and midpoint position for delta calculations.
+
+    touchmove (2 fingers):
+        - Calculates the current scale by comparing current finger distance to the initial distance.
+          On Safari, event.scale is available natively; on other browsers it is derived manually.
+        - Scale is clamped between 1 and maxScale.
+        - Calculates how much the midpoint has moved (deltaX/deltaY) and applies it as translate3d
+          so the user can pan while zooming. Movement is multiplied by panMultiplier for
+          an accelerated feel.
+        - Applies the combined transform: translate3d + scale.
+        - Progressively increases the backdrop opacity proportionally to the current scale,
+          mapping 1×→maxScale to opacity 0→backdropMaxOpacity.
+
+    touchend:
+        - Enables a CSS transition on both the image and the backdrop.
+        - Clears the transform, animating the image smoothly back to its original position.
+        - Fades the backdrop back to opacity 0.
+        - After the transition completes (transitionend), clears z-index and transform-origin
+          so they don't interfere with subsequent gestures.
+
+    BACKDROP
+    --------
+    A full-screen fixed div is created and appended to body when pinchZoom is initialised.
+    It sits at z-index 9998, one level below the image (z-index 9999).
+    pointer-events: none ensures all other elements on the page remain clickable while it is visible.
+    The image has position: relative set at init time so its z-index is always effective.
+    Transition is only applied on touchend (fade out), not during the zoom itself,
+    so the darkening reacts instantly as the user pinches.
+    z-index and transform-origin are cleared only after the transition ends to prevent
+    a visual jump at the start of the snap-back animation.
+
+    OPTIONS
+    -------
+    maxScale          (default: 4)    — Maximum zoom level.
+    panMultiplier     (default: 2)    — Panning speed multiplier while zooming.
+    animationDuration (default: 300)  — Snap-back animation duration in milliseconds.
+    backdropMaxOpacity(default: 0.7)  — Backdrop opacity at maximum zoom.
+    backdropColor     (default: #000) — Backdrop colour.
+-->
+</body>
+</html>
